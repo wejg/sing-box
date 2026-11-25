@@ -6,7 +6,7 @@ require github.com/sagernet/sing-box v0.0.0
 
 replace github.com/sagernet/sing-box => ../
 
-replace github.com/sagernet/sing-quic => ../../sing-quic
+replace github.com/sagernet/sing-quic => ../vendor-sing-quic
 
 require (
 	github.com/docker/docker v27.3.1+incompatible

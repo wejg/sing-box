@@ -20,11 +20,11 @@
 
 ---
 
-### Task 1: sing-quic 低内存 PacketConn
+### Task 1: 内嵌 sing-quic 低内存 PacketConn
 
 **Files:**
-- Create: `E:/code/sing-quic/hysteria2/packet_replication.go`
-- Create: `E:/code/sing-quic/hysteria2/packet_replication_test.go`
+- Create: `E:/code/sing-box/vendor-sing-quic/hysteria2/packet_replication.go`
+- Create: `E:/code/sing-box/vendor-sing-quic/hysteria2/packet_replication_test.go`
 
 **Interfaces:**
 - Produces: `PacketReplicationConfig`, `NewPacketReplicationConn(net.PacketConn, PacketReplicationConfig) PacketReplicationConn`
@@ -64,7 +64,7 @@
 - Consumes: `hysteria2.PacketReplicationConfig`。
 - Produces: JSON 字段 `packet_replication.enabled/copies`。
 
-- [ ] 将绝对 `/Users/diannao/sing-quic` replace 改为相对 `../sing-quic`。
+- [ ] 将绝对 `/Users/diannao/sing-quic` replace 改为仓库内 `./vendor-sing-quic`。
 - [ ] 写配置解析和非法 copies 测试。
 - [ ] 将 outbound 配置映射到 `ClientOptions.PacketReplication`。
 - [ ] 运行 HY2 测试、普通构建和 Apple 交叉编译检查。
