@@ -156,6 +156,15 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		BBRProfile:   options.BBRProfile,
 		ChromeParrot: !options.DisableChromeParrot,
 		RealmOptions: realmOptions,
+		PacketReplication: func() hysteria2.PacketReplicationConfig {
+			if options.PacketReplication == nil {
+				return hysteria2.PacketReplicationConfig{}
+			}
+			return hysteria2.PacketReplicationConfig{
+				Enabled: options.PacketReplication.Enabled,
+				Copies:  options.PacketReplication.Copies,
+			}
+		}(),
 	})
 	if err != nil {
 		return nil, err

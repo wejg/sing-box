@@ -74,6 +74,7 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool) {
 					Users: []option.Hysteria2User{{
 						Password: "password",
 					}},
+					PacketReplication: &option.Hysteria2PacketReplication{Enabled: true, Copies: 2},
 					InboundTLSOptionsContainer: option.InboundTLSOptionsContainer{
 						TLS: &option.InboundTLSOptions{
 							Enabled:         true,
@@ -97,12 +98,13 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool) {
 						Server:     "127.0.0.1",
 						ServerPort: serverPort,
 					},
-					ServerPorts: serverPorts,
-					HopInterval: badoption.Duration(hopInterval),
-					UpMbps:      100,
-					DownMbps:    100,
-					Obfs:        obfs,
-					Password:    "password",
+					ServerPorts:       serverPorts,
+					HopInterval:       badoption.Duration(hopInterval),
+					UpMbps:            100,
+					DownMbps:          100,
+					Obfs:              obfs,
+					Password:          "password",
+					PacketReplication: &option.Hysteria2PacketReplication{Enabled: true, Copies: 2},
 					OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 						TLS: &option.OutboundTLSOptions{
 							Enabled:         true,

@@ -23,10 +23,11 @@ type Hysteria2InboundOptions struct {
 	IgnoreClientBandwidth bool            `json:"ignore_client_bandwidth,omitempty"`
 	InboundTLSOptionsContainer
 	QUICOptions
-	Masquerade  *Hysteria2Masquerade   `json:"masquerade,omitempty"`
-	BBRProfile  string                 `json:"bbr_profile,omitempty" enum:"standard,conservative,aggressive"`
-	BrutalDebug bool                   `json:"brutal_debug,omitempty"`
-	Realm       *Hysteria2InboundRealm `json:"realm,omitempty"`
+	Masquerade        *Hysteria2Masquerade        `json:"masquerade,omitempty"`
+	BBRProfile        string                      `json:"bbr_profile,omitempty" enum:"standard,conservative,aggressive"`
+	BrutalDebug       bool                        `json:"brutal_debug,omitempty"`
+	Realm             *Hysteria2InboundRealm      `json:"realm,omitempty"`
+	PacketReplication *Hysteria2PacketReplication `json:"packet_replication,omitempty"`
 }
 
 type Hysteria2Realm struct {
@@ -220,10 +221,16 @@ type Hysteria2OutboundOptions struct {
 	Network        NetworkList                `json:"network,omitempty"`
 	OutboundTLSOptionsContainer
 	QUICOptions
-	BBRProfile          string          `json:"bbr_profile,omitempty" enum:"standard,conservative,aggressive"`
-	BrutalDebug         bool            `json:"brutal_debug,omitempty"`
-	DisableChromeParrot bool            `json:"disable_chrome_parrot,omitempty"`
-	Realm               *Hysteria2Realm `json:"realm,omitempty"`
+	BBRProfile          string                      `json:"bbr_profile,omitempty" enum:"standard,conservative,aggressive"`
+	BrutalDebug         bool                        `json:"brutal_debug,omitempty"`
+	DisableChromeParrot bool                        `json:"disable_chrome_parrot,omitempty"`
+	Realm               *Hysteria2Realm             `json:"realm,omitempty"`
+	PacketReplication   *Hysteria2PacketReplication `json:"packet_replication,omitempty"`
+}
+
+type Hysteria2PacketReplication struct {
+	Enabled bool `json:"enabled,omitempty"`
+	Copies  int  `json:"copies,omitempty"`
 }
 
 type HysteriaRealmUser struct {

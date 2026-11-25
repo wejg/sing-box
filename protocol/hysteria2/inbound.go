@@ -206,6 +206,12 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		MasqueradeHandler:     masqueradeHandler,
 		BBRProfile:            options.BBRProfile,
 		RealmOptions:          realmOptions,
+		PacketReplication: func() hysteria2.PacketReplicationConfig {
+			if options.PacketReplication == nil {
+				return hysteria2.PacketReplicationConfig{}
+			}
+			return hysteria2.PacketReplicationConfig{Enabled: options.PacketReplication.Enabled, Copies: options.PacketReplication.Copies}
+		}(),
 	})
 	if err != nil {
 		return nil, err
