@@ -105,10 +105,11 @@ func NewRuleAction(ctx context.Context, logger logger.ContextLogger, action opti
 		return &RuleActionHijackDNS{}, nil
 	case C.RuleActionTypeSniff:
 		sniffAction := &RuleActionSniff{
-			SnifferNames:            action.SniffOptions.Sniffer,
-			Timeout:                 time.Duration(action.SniffOptions.Timeout),
-			OverrideDestination:     action.SniffOptions.OverrideDestination,
-			OverrideExcludedDomains: action.SniffOptions.OverrideExcludedDomains,
+			SnifferNames:              action.SniffOptions.Sniffer,
+			Timeout:                   time.Duration(action.SniffOptions.Timeout),
+			OverrideDestination:       action.SniffOptions.OverrideDestination,
+			OverrideFakeIPDestination: action.SniffOptions.OverrideFakeIPDestination,
+			OverrideExcludedDomains:   action.SniffOptions.OverrideExcludedDomains,
 		}
 		return sniffAction, sniffAction.build()
 	case C.RuleActionTypeResolve:
@@ -510,12 +511,13 @@ func (r *RuleActionHijackDNS) String() string {
 }
 
 type RuleActionSniff struct {
-	SnifferNames            []string
-	StreamSniffers          []sniff.StreamSniffer
-	PacketSniffers          []sniff.PacketSniffer
-	Timeout                 time.Duration
-	OverrideDestination     bool
-	OverrideExcludedDomains []string
+	SnifferNames              []string
+	StreamSniffers            []sniff.StreamSniffer
+	PacketSniffers            []sniff.PacketSniffer
+	Timeout                   time.Duration
+	OverrideDestination       bool
+	OverrideFakeIPDestination bool
+	OverrideExcludedDomains   []string
 }
 
 func (r *RuleActionSniff) ShouldOverrideDestination(domain string) bool {

@@ -67,11 +67,15 @@ func (o *Options) SetComments(comments *json.CommentSet) {
 }
 
 type LogOptions struct {
-	Disabled     bool   `json:"disabled,omitempty"`
-	Level        string `json:"level,omitempty" enum:"trace,debug,info,warn,warning,error,fatal,panic"`
-	Output       string `json:"output,omitempty"`
-	Timestamp    bool   `json:"timestamp,omitempty"`
-	DisableColor bool   `json:"-"`
+	Compact       bool   `json:"compact,omitempty"`
+	RetentionDays int    `json:"retention_days,omitempty"`
+	MaxFileBytes  int64  `json:"max_file_bytes,omitempty"`
+	MaxTotalBytes int64  `json:"max_total_bytes,omitempty"`
+	Disabled      bool   `json:"disabled,omitempty"`
+	Level         string `json:"level,omitempty" enum:"trace,debug,info,warn,warning,error,fatal,panic"`
+	Output        string `json:"output,omitempty"`
+	Timestamp     bool   `json:"timestamp,omitempty"`
+	DisableColor  bool   `json:"-"`
 }
 
 type StubOptions struct{}

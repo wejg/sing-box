@@ -746,7 +746,9 @@ func stripDNSPadding(response *dns.Msg) {
 }
 
 func (c *Client) exchangeToTransport(ctx context.Context, transport adapter.DNSTransport, message *dns.Msg) (*dns.Msg, error) {
+	started := time.Now()
 	response, err := transport.Exchange(ctx, message)
+	c.logTransportExchange(ctx, transport, message, response, err, started)
 	if err == nil {
 		stripDNSPadding(response)
 		return response, nil
@@ -759,7 +761,9 @@ func (c *Client) exchangeToTransport(ctx context.Context, transport adapter.DNST
 }
 
 func (c *Client) exchangeToTransportAsync(ctx context.Context, transport adapter.DNSTransport, message *dns.Msg, callback func(response *dns.Msg, err error)) {
+	started := time.Now()
 	transport.ExchangeAsync(ctx, message, func(response *dns.Msg, err error) {
+		c.logTransportExchange(ctx, transport, message, response, err, started)
 		if err == nil {
 			stripDNSPadding(response)
 			callback(response, nil)

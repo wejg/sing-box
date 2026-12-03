@@ -167,6 +167,9 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
+	r.logger.InfoContext(ctx, "[diag] event=route_selected network=tcp destination=", metadata.Destination,
+		" domain=", metadata.Domain, " protocol=", metadata.Protocol, " rule=", metadata.RouteRule,
+		" outbound=", selectedOutbound.Tag(), " outbound_type=", selectedOutbound.Type())
 	for _, tracker := range r.trackers {
 		conn = tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
@@ -299,6 +302,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		metadata.RouteRule = selectedRule.String()
 	}
 	metadata.RouteOutbound = selectedOutbound.Tag()
+	r.logger.InfoContext(ctx, "[diag] event=route_selected network=udp destination=", metadata.Destination,
+		" domain=", metadata.Domain, " protocol=", metadata.Protocol, " rule=", metadata.RouteRule,
+		" outbound=", selectedOutbound.Tag(), " outbound_type=", selectedOutbound.Type())
 	for _, tracker := range r.trackers {
 		conn = tracker.RoutedPacketConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
 	}
@@ -365,6 +371,7 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 				}
 				continue
 			}
+			r.overrideFakeIPDestination(ctx, &metadata, action, true)
 			if action.ShouldOverrideDestination(metadata.Domain) {
 				metadata.Destination = M.Socksaddr{
 					Fqdn: metadata.Domain,
@@ -565,6 +572,8 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 	if metadata.Destination.Addr.IsValid() && r.dnsTransport.FakeIP() != nil && r.dnsTransport.FakeIP().Store().Contains(metadata.Destination.Addr) {
 		domain, loaded := r.dnsTransport.FakeIP().Store().Lookup(metadata.Destination.Addr)
 		if !loaded {
+			r.logger.ErrorContext(ctx, "[diag] event=route_failed stage=fakeip_lookup network=", metadata.Network,
+				" source=", metadata.Source, " destination=", metadata.Destination, " error=missing_fakeip_record")
 			return E.New("missing fakeip record, try enable `experimental.cache_file`")
 		}
 		if domain != "" {
@@ -753,6 +762,7 @@ func (r *Router) actionSniff(
 		metadata.SnifferNames = action.SnifferNames
 		metadata.SniffError = err
 		if err == nil {
+			r.overrideFakeIPDestination(ctx, metadata, action, true)
 			if action.ShouldOverrideDestination(metadata.Domain) {
 				metadata.Destination = M.Socksaddr{
 					Fqdn: metadata.Domain,
@@ -789,7 +799,9 @@ func (r *Router) actionSniff(
 			packetSniffers = defaultPacketSniffers
 		}
 		var err error
+		sameDestination := metadata.SniffContext == nil
 		for _, packetBuffer := range inputPacketBuffers {
+			sameDestination = sameDestination && packetBuffer.Destination == metadata.OriginDestination
 			if quicMoreData() {
 				err = sniff.PeekPacket(
 					ctx,
@@ -844,6 +856,7 @@ func (r *Router) actionSniff(
 					return
 				}
 			} else {
+				sameDestination = sameDestination && destination == metadata.OriginDestination
 				if quicMoreData() {
 					err = sniff.PeekPacket(
 						ctx,
@@ -876,6 +889,7 @@ func (r *Router) actionSniff(
 		}
 	finally:
 		if err == nil {
+			r.overrideFakeIPDestination(ctx, metadata, action, sameDestination)
 			if action.ShouldOverrideDestination(metadata.Domain) {
 				metadata.Destination = M.Socksaddr{
 					Fqdn: metadata.Domain,

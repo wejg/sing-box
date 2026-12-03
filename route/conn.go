@@ -47,6 +47,8 @@ func (m *ConnectionManager) Start(stage adapter.StartStage) error {
 }
 
 func (m *ConnectionManager) Count() int {
+	m.access.Lock()
+	defer m.access.Unlock()
 	return m.connections.Len()
 }
 
@@ -94,10 +96,20 @@ func (m *ConnectionManager) TrackPacketConn(conn net.PacketConn) net.PacketConn 
 
 func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	ctx = adapter.WithContext(ctx, &metadata)
+	started := time.Now()
+	setupStage := "dial"
 	var (
 		remoteConn net.Conn
 		err        error
 	)
+	defer func() {
+		result := "success"
+		if err != nil {
+			result = "failed"
+		}
+		m.logger.InfoContext(ctx, "[diag] event=connect_setup_end network=tcp scope=local_setup result=", result,
+			" stage=", setupStage, " destination=", metadata.Destination, " elapsed_ms=", time.Since(started).Milliseconds(), " error=", err)
+	}()
 	if len(metadata.DestinationAddresses) > 0 || metadata.Destination.IsIP() {
 		remoteConn, err = dialer.DialSerialNetwork(ctx, this, N.NetworkTCP, metadata.Destination, metadata.DestinationAddresses, metadata.NetworkStrategy, metadata.NetworkType, metadata.FallbackNetworkType, metadata.FallbackDelay)
 	} else {
@@ -116,51 +128,72 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		}
 		err = E.Cause(err, "open connection to ", remoteString, dialerString)
 		N.CloseOnHandshakeFailure(conn, onClose, err)
-		m.logger.ErrorContext(ctx, err)
+		m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=dial network=tcp error=", err)
 		return
 	}
+	setupStage = "report_handshake"
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {
 		err = E.Cause(err, "report handshake success")
 		remoteConn.Close()
 		N.CloseOnHandshakeFailure(conn, onClose, err)
-		m.logger.ErrorContext(ctx, err)
+		m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=report_handshake network=tcp error=", err)
 		return
 	}
 	if metadata.TLSFragment || metadata.TLSRecordFragment {
 		remoteConn = tf.NewConn(remoteConn, ctx, metadata.TLSFragment, metadata.TLSRecordFragment, metadata.TLSFragmentFallbackDelay)
 	}
 	if metadata.TLSSpoof != "" {
+		setupStage = "tls_spoof"
 		spoofConn, spoofErr := tlsspoof.NewConn(remoteConn, metadata.TLSSpoofMethod, metadata.TLSSpoof)
 		if spoofErr != nil {
 			spoofErr = E.Cause(spoofErr, "tls_spoof setup")
+			err = spoofErr
 			remoteConn.Close()
 			N.CloseOnHandshakeFailure(conn, onClose, spoofErr)
-			m.logger.ErrorContext(ctx, spoofErr)
+			m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=tls_spoof error=", spoofErr)
 			return
 		}
 		remoteConn = spoofConn
 	}
 	serverFirst := sniff.Skip(&metadata)
 	var done atomic.Bool
-	if m.kickWriteHandshake(ctx, conn, remoteConn, serverFirst, false, &done, onClose) {
+	summary := newConnectionSummary(metadata.Destination)
+	summary.network = "tcp"
+	conn = bufio.NewCounterConn(conn, nil, []N.CountFunc{summary.observeDownload})
+	remoteConn = bufio.NewCounterConn(remoteConn, nil, []N.CountFunc{summary.observeUpload})
+	setupStage = "upload_handshake"
+	if err = m.kickWriteHandshake(ctx, conn, remoteConn, serverFirst, false, &done, onClose, summary); err != nil {
 		return
 	}
-	if m.kickWriteHandshake(ctx, remoteConn, conn, serverFirst, true, &done, onClose) {
+	setupStage = "download_handshake"
+	if err = m.kickWriteHandshake(ctx, remoteConn, conn, serverFirst, true, &done, onClose, summary); err != nil {
 		return
 	}
-	go m.connectionCopy(ctx, conn, remoteConn, false, &done, onClose)
-	go m.connectionCopy(ctx, remoteConn, conn, true, &done, onClose)
+	setupStage = "complete"
+	go summary.monitor(ctx, m.logger)
+	go m.connectionCopy(ctx, conn, remoteConn, false, &done, onClose, summary)
+	go m.connectionCopy(ctx, remoteConn, conn, true, &done, onClose, summary)
 }
 
 func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dialer, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	ctx = adapter.WithContext(ctx, &metadata)
+	started := time.Now()
+	setupStage := "dial"
 	var (
 		remotePacketConn   net.PacketConn
 		remoteConn         net.Conn
 		destinationAddress netip.Addr
 		err                error
 	)
+	defer func() {
+		result := "success"
+		if err != nil {
+			result = "failed"
+		}
+		m.logger.InfoContext(ctx, "[diag] event=connect_setup_end network=udp scope=local_setup result=", result,
+			" stage=", setupStage, " destination=", metadata.Destination, " elapsed_ms=", time.Since(started).Milliseconds(), " error=", err)
+	}()
 	if metadata.UDPConnect {
 		parallelDialer, isParallelDialer := this.(dialer.ParallelInterfaceDialer)
 		if len(metadata.DestinationAddresses) > 0 {
@@ -191,7 +224,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 			}
 			err = E.Cause(err, "open packet connection to ", remoteString, dialerString)
 			N.CloseOnHandshakeFailure(conn, onClose, err)
-			m.logger.ErrorContext(ctx, err)
+			m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=dial network=udp error=", err)
 			return
 		}
 		remotePacketConn = bufio.NewUnbindPacketConn(remoteConn)
@@ -200,6 +233,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 			destinationAddress = connRemoteAddr
 		}
 	} else {
+		setupStage = "listen"
 		if len(metadata.DestinationAddresses) > 0 {
 			remotePacketConn, destinationAddress, err = dialer.ListenSerialNetworkPacket(ctx, this, metadata.Destination, metadata.DestinationAddresses, metadata.NetworkStrategy, metadata.NetworkType, metadata.FallbackNetworkType, metadata.FallbackDelay)
 		} else if packetDialer, withDestination := this.(dialer.PacketDialerWithDestination); withDestination {
@@ -214,15 +248,16 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 			}
 			err = E.Cause(err, "listen packet connection using ", dialerString)
 			N.CloseOnHandshakeFailure(conn, onClose, err)
-			m.logger.ErrorContext(ctx, err)
+			m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=listen network=udp destination=", metadata.Destination, " error=", err)
 			return
 		}
 	}
+	setupStage = "report_handshake"
 	err = N.ReportPacketConnHandshakeSuccess(conn, remotePacketConn)
 	if err != nil {
 		conn.Close()
 		remotePacketConn.Close()
-		m.logger.ErrorContext(ctx, "report handshake success: ", err)
+		m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=report_handshake network=udp error=", err)
 		return
 	}
 	if destinationAddress.IsValid() {
@@ -263,15 +298,106 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	}
 	if udpTimeout > 0 {
 		ctx, conn = canceler.NewPacketConn(ctx, conn, udpTimeout)
+		m.logger.InfoContext(ctx, "[diag] event=udp_timeout_config destination=", metadata.Destination,
+			" requested_idle_timeout_ms=", udpTimeout.Milliseconds(), " sniffed_protocol=", metadata.Protocol)
 	}
-	destination := bufio.NewPacketConn(remotePacketConn)
+	var destination N.PacketConn = bufio.NewPacketConn(remotePacketConn)
 	var done atomic.Bool
-	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose)
-	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose)
+	summary := newConnectionSummary(metadata.Destination)
+	summary.network = "udp"
+	conn = bufio.NewCounterPacketConn(conn, nil, []N.CountFunc{summary.observeDownload})
+	destination = bufio.NewCounterPacketConn(destination, nil, []N.CountFunc{summary.observeUpload})
+	setupStage = "complete"
+	go summary.monitor(ctx, m.logger)
+	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose, summary)
+	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose, summary)
 }
 
-func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
-	_, err := bufio.CopyWithIncreateBuffer(destination, source, bufio.DefaultIncreaseBufferAfter, bufio.DefaultBatchSize)
+// 每条连接一行关闭日志：字节数、耗时、先结束的方向和原因。
+// 改动方：BoBoLink。定位"上行低/连接提前断"时，原来只有 inbound/outbound 两行开门日志，
+// 没有任何一条记录连接结束时传了多少。
+type connectionSummary struct {
+	destination      string
+	startedAt        time.Time
+	upload           atomic.Int64
+	download         atomic.Int64
+	closeReason      atomic.Pointer[string]
+	uploadReason     atomic.Pointer[string]
+	downloadReason   atomic.Pointer[string]
+	network          string
+	observedUpload   atomic.Int64
+	observedDownload atomic.Int64
+	firstDownload    atomic.Int64
+	finished         chan struct{}
+}
+
+func newConnectionSummary(destination M.Socksaddr) *connectionSummary {
+	return &connectionSummary{
+		destination: destination.String(),
+		startedAt:   time.Now(),
+		finished:    make(chan struct{}),
+	}
+}
+
+func (s *connectionSummary) record(direction bool, bytes int64, err error) {
+	if direction {
+		s.download.Add(bytes)
+	} else {
+		s.upload.Add(bytes)
+	}
+	var reason string
+	switch {
+	case err == nil:
+		reason = "eof"
+	case E.IsTimeout(err):
+		reason = "timeout: " + err.Error()
+	case E.IsClosedOrCanceled(err):
+		reason = "closed: " + err.Error()
+	default:
+		reason = "error: " + err.Error()
+	}
+	first := "upload " + reason
+	if direction {
+		s.downloadReason.Store(&reason)
+	} else {
+		s.uploadReason.Store(&reason)
+	}
+	if direction {
+		first = "download " + reason
+	}
+	// 只保留先结束那个方向的原因：另一方向几乎总是被连带关闭。
+	s.closeReason.CompareAndSwap(nil, &first)
+}
+
+func (s *connectionSummary) log(ctx context.Context, contextLogger logger.ContextLogger) {
+	var reason string
+	if first := s.closeReason.Load(); first != nil {
+		reason = *first
+	}
+	upload, download := s.upload.Load(), s.download.Load()
+	if s.network != "" {
+		upload, download = s.observedUpload.Load(), s.observedDownload.Load()
+	}
+	contextLogger.InfoContext(ctx, "[diag] event=connection_closed up=", upload, "B down=", download,
+		"B duration=", time.Since(s.startedAt).Round(time.Millisecond), " first=", reason, " destination=", s.destination, " network=", s.network, " first_down_ns=", s.firstDownload.Load(), " upload_end=", diagnosticReason(s.uploadReason.Load()), " download_end=", diagnosticReason(s.downloadReason.Load()), " context_error=", context.Cause(ctx))
+	close(s.finished)
+}
+
+func (s *connectionSummary) isCompanionClose(direction bool, err error) bool {
+	first := s.closeReason.Load()
+	if first == nil {
+		return false
+	}
+	otherEOF := "download eof"
+	if direction {
+		otherEOF = "upload eof"
+	}
+	return *first == otherEOF && isRemoteGracefulStreamClose(err)
+}
+
+func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, summary *connectionSummary) {
+	bytesCopied, err := bufio.CopyWithIncreateBuffer(destination, source, bufio.DefaultIncreaseBufferAfter, bufio.DefaultBatchSize)
+	summary.record(direction, bytesCopied, err)
 	if err != nil {
 		common.Close(source, destination)
 	} else {
@@ -291,29 +417,30 @@ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn,
 			onClose(err)
 		}
 		common.Close(source, destination)
+		summary.log(ctx, m.logger)
 	}
 	if !direction {
 		if err == nil {
 			m.logger.DebugContext(ctx, "connection upload finished")
-		} else if !E.IsClosedOrCanceled(err) {
-			m.logger.ErrorContext(ctx, "connection upload closed: ", err)
+		} else if !E.IsClosedOrCanceled(err) && !summary.isCompanionClose(direction, err) {
+			m.logger.ErrorContext(ctx, "[diag] event=connection_end network=tcp direction=upload destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		} else {
-			m.logger.TraceContext(ctx, "connection upload closed")
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=tcp direction=upload destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		}
 	} else {
 		if err == nil {
 			m.logger.DebugContext(ctx, "connection download finished")
-		} else if !E.IsClosedOrCanceled(err) {
-			m.logger.ErrorContext(ctx, "connection download closed: ", err)
+		} else if !E.IsClosedOrCanceled(err) && !summary.isCompanionClose(direction, err) {
+			m.logger.ErrorContext(ctx, "[diag] event=connection_end network=tcp direction=download destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		} else {
-			m.logger.TraceContext(ctx, "connection download closed")
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=tcp direction=download destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		}
 	}
 }
 
-func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.Conn, destination net.Conn, serverFirst bool, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) bool {
+func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.Conn, destination net.Conn, serverFirst bool, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, summary *connectionSummary) error {
 	if !N.NeedHandshakeForWrite(destination) {
-		return false
+		return nil
 	}
 	var (
 		err          error
@@ -333,7 +460,13 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 		if cachedBuffer != nil {
 			wrotePayload = true
 			dataLen := cachedBuffer.Len()
-			_, err = destinationWriter.Write(cachedBuffer.Bytes())
+			var written int
+			written, err = destinationWriter.Write(cachedBuffer.Bytes())
+			if direction {
+				summary.download.Add(int64(written))
+			} else {
+				summary.upload.Add(int64(written))
+			}
 			cachedBuffer.Release()
 			if err == nil {
 				for _, counter := range readCounters {
@@ -350,10 +483,10 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 		}
 	}
 	if err == nil {
-		return false
+		return nil
 	}
 	if !wrotePayload && (E.IsMulti(err, os.ErrInvalid, context.DeadlineExceeded, io.EOF) || E.IsTimeout(err)) {
-		return false
+		return nil
 	}
 	if !done.Swap(true) {
 		if onClose != nil {
@@ -362,36 +495,39 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 	}
 	common.Close(source, destination)
 	if !direction {
-		m.logger.ErrorContext(ctx, "connection upload handshake: ", err)
+		m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=upload_handshake error=", err)
 	} else {
-		m.logger.ErrorContext(ctx, "connection download handshake: ", err)
+		m.logger.ErrorContext(ctx, "[diag] event=connect_failed stage=download_handshake error=", err)
 	}
-	return true
+	return err
 }
 
-func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
-	_, err := bufio.CopyPacket(destination, source)
+func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.PacketReader, destination N.PacketWriter, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc, summary *connectionSummary) {
+	bytesCopied, err := bufio.CopyPacket(destination, source)
+	summary.record(direction, bytesCopied, err)
 	if !direction {
 		if err == nil {
 			m.logger.DebugContext(ctx, "packet upload finished")
 		} else if E.IsClosedOrCanceled(err) {
-			m.logger.TraceContext(ctx, "packet upload closed")
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=udp direction=upload destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		} else {
-			m.logger.DebugContext(ctx, "packet upload closed: ", err)
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=udp direction=upload destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		}
 	} else {
 		if err == nil {
 			m.logger.DebugContext(ctx, "packet download finished")
 		} else if E.IsClosedOrCanceled(err) {
-			m.logger.TraceContext(ctx, "packet download closed")
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=udp direction=download destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		} else {
-			m.logger.DebugContext(ctx, "packet download closed: ", err)
+			m.logger.InfoContext(ctx, "[diag] event=connection_end network=udp direction=download destination=", summary.destination, " copied_bytes=", bytesCopied, " error=", err, " context_error=", context.Cause(ctx))
 		}
 	}
 	if !done.Swap(true) {
 		if onClose != nil {
 			onClose(err)
 		}
+	} else {
+		summary.log(ctx, m.logger)
 	}
 	common.Close(source, destination)
 }

@@ -411,6 +411,12 @@ func (r *NetworkManager) ProtectFunc() control.Func {
 			})
 		}
 	}
+	if C.IsDarwin && r.interfaceMonitor != nil {
+		// ponytail: 网络扩展里平台钩子为空（iOS 的 SFI 也返回 false），socket 就不绑物理网卡。
+		// 未绑定的 UDP socket 在 iOS 17 以下会被路由/NECP 判到自己的 TUN 上并作废，之后 sendmsg 就是 EPIPE。
+		// 用默认网卡兜底，跟随 NWPath 变化；平台钩子可用时不会走到这里。
+		return r.AutoDetectInterfaceFunc()
+	}
 	return nil
 }
 

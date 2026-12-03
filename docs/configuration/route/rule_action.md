@@ -311,9 +311,27 @@ Disabled by default. When enabled, replace the connection destination address wi
 
 #### override_excluded_domains
 
+The exclusions also apply to `override_fakeip_destination`.
+
 Domain fragments for which the destination address is preserved. Matching follows Xray's unprefixed `domainsExcluded` behavior: case-insensitive substring matching. The `full:`, `domain:`, and `regexp:` prefixes are not supported.
 
 An excluded domain still participates in protocol and domain routing; only the destination override is skipped.
+
+#### override_fakeip_destination
+
+BoBoLink extension, disabled by default. With `override_destination` disabled,
+this option replaces only a TUN connection's successfully restored FakeIP domain
+when successful sniffing finds a different valid, non-excluded domain. Real IP
+destinations and non-TUN inbounds are unchanged. The destination port and the
+original FakeIP reply address are preserved; stale resolved addresses are cleared.
+The shared FakeIP mapping is never rewritten from a sniffed name.
+
+For UDP, every packet used in this sniff attempt must target the original FakeIP
+address and port. A previously accumulated sniff context is conservatively excluded.
+Missing FakeIP records, unsuccessful sniffing and absent domains are not recovered.
+SNI/Host is client-provided: this is an opt-in per-connection override, not proof
+that the cached mapping was wrong or an authorization/whitelist decision.
+Requires a core that supports this option; older cores reject the JSON field.
 
 ### resolve
 

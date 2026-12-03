@@ -2,12 +2,37 @@ package dns
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/logger"
 
 	"github.com/miekg/dns"
 )
+
+func (c *Client) logTransportExchange(ctx context.Context, transport adapter.DNSTransport, message, response *dns.Msg, err error, started time.Time) {
+	if c.logger == nil {
+		return
+	}
+	question := "<empty query>"
+	if len(message.Question) > 0 {
+		question = FormatQuestion(message.Question[0].String())
+	}
+	rcode := -1
+	if response != nil {
+		rcode = response.Rcode
+	} else {
+		var rcodeError RcodeError
+		if errors.As(err, &rcodeError) {
+			rcode = int(rcodeError)
+		}
+	}
+	c.logger.InfoContext(log.ContextWithOverrideLevel(ctx, log.LevelInfo), "[diag] event=dns_exchange upstream=", transport.Tag(), " transport=", transport.Type(),
+		" question=", question, " elapsed_ms=", time.Since(started).Milliseconds(), " rcode=", rcode, " error=", err)
+}
 
 func logCachedResponse(logger logger.ContextLogger, ctx context.Context, response *dns.Msg, ttl int) {
 	if logger == nil || len(response.Question) == 0 {

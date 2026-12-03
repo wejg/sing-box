@@ -21,6 +21,14 @@ type Options struct {
 
 func New(options Options) (Factory, error) {
 	logOptions := options.Options
+	if logOptions.RetentionDays < 0 || logOptions.MaxFileBytes < 0 || logOptions.MaxTotalBytes < 0 {
+		return nil, E.New("negative log retention limit")
+	}
+	if logOptions.RetentionDays != 0 || logOptions.MaxFileBytes != 0 || logOptions.MaxTotalBytes != 0 {
+		if logOptions.Output == "" || logOptions.Output == "stdout" || logOptions.Output == "stderr" || logOptions.RetentionDays < 1 || logOptions.RetentionDays > 365 || logOptions.MaxFileBytes == 0 || logOptions.MaxFileBytes > logOptions.MaxTotalBytes {
+			return nil, E.New("log retention requires a file output, retention_days 1..365 and 0 < max_file_bytes <= max_total_bytes")
+		}
+	}
 
 	if logOptions.Disabled {
 		return NewNOPFactory(), nil
@@ -58,6 +66,11 @@ func New(options Options) (Factory, error) {
 		options.PlatformWriter,
 		options.Observable,
 	)
+	fileFactory := factory.(*defaultFactory)
+	fileFactory.retention = logOptions
+	if logOptions.Compact {
+		fileFactory.compact = newCompactLogs()
+	}
 	if logOptions.Level != "" {
 		logLevel, err := ParseLevel(logOptions.Level)
 		if err != nil {
